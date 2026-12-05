@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getProject, getPageContent, getProjects, CustomBlock } from "@/features/common/lib/notion";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -10,6 +11,22 @@ export async function generateStaticParams() {
   return projects.map((project) => ({
     id: project.id, // URL의 [id] 부분에 들어갈 값들
   }));
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const project = await getProject(id);
+  if (!project) {
+    return { title: "Project Not Found | CJ's Portfolio" };
+  }
+  return {
+    title: `${project.title} | CJ's Portfolio`,
+    description: project.description,
+  };
 }
 
 // 텍스트 스타일 렌더러
@@ -111,7 +128,10 @@ const RenderBlock = ({ block }: { block: CustomBlock }) => {
           </div>
         );
       case "image":
-        const imageUrl = value?.type === "external" ? value.external?.url : value?.file?.url || "";
+        const imageUrl =
+          value?.type === "external"
+            ? value.external?.url || ""
+            : `/api/notion-image-proxy?blockId=${block.id}`;
         const caption = value?.caption?.[0]?.plain_text || "";
         return (
           <figure className="my-8 flex flex-col items-center">
@@ -175,8 +195,8 @@ export default async function ProjectDetail({
     <article className="max-w-4xl mx-auto px-6 py-20 pb-40">
       {/* 헤더 섹션: 타이틀, 태그, 링크 (유지) */}
       <header className="mb-16">
-        <Link href="/" className="text-sm text-gray-500 hover:text-black dark:hover:text-white mb-8 inline-block transition-colors">
-          ← Back to Home
+        <Link href="/projects" className="text-sm text-gray-500 hover:text-black dark:hover:text-white mb-8 inline-block transition-colors">
+          ← Back to Projects
         </Link>
         
         <h1 className="text-5xl font-bold mb-6 break-keep leading-tight">{project.title}</h1>

@@ -1,14 +1,12 @@
-﻿import { X } from "lucide-react";
+﻿"use client";
+
+import { X } from "lucide-react";
 import ChatInterface from "@/features/chat/components/ChatInterface";
-import { Project } from "@/features/projects/types/project";
-import { ParsedResume } from "@/features/common/lib/notion";
-import { Message, SuggestedAction } from "@/features/home/hooks/useHomeState";
+import { ChatMessageItem, SuggestedAction } from "@/features/chat/types";
 
 interface ChatModalProps {
   showChatModal: boolean;
-  initialChatMessages: Message[];
-  projects: Project[];
-  resumeData: ParsedResume;
+  initialChatMessages: ChatMessageItem[];
   onClose: () => void;
   onActionClick: (action: SuggestedAction) => void;
 }
@@ -16,10 +14,8 @@ interface ChatModalProps {
 export default function ChatModal({
   showChatModal,
   initialChatMessages,
-  projects,
-  resumeData,
   onClose,
-  onActionClick
+  onActionClick,
 }: ChatModalProps) {
   if (!showChatModal) return null;
 
@@ -38,8 +34,9 @@ export default function ChatModal({
             포트폴리오 어시스턴트
           </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-full transition-colors"
+            className="p-2 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded-full transition-colors cursor-pointer"
           >
             <X size={20} className="text-gray-500 dark:text-gray-400" />
           </button>
@@ -49,8 +46,6 @@ export default function ChatModal({
           <ChatInterface
             key={showChatModal ? "open" : "closed"}
             initialMessages={initialChatMessages}
-            projects={projects}
-            resumeData={resumeData}
             onActionClick={onActionClick}
           />
         </div>

@@ -1,6 +1,7 @@
 export interface Project {
     id: string;
     pageId?: string;
+    lastEditedTime?: string;
     title: string;
     description: string;
     tags: string[];

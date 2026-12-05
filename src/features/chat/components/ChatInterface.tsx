@@ -3,134 +3,119 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { FaPaperPlane } from "react-icons/fa";
 import ChatMessage from "@/features/chat/components/ChatMessage";
-import { Project } from "@/features/projects/types/project";
-
-interface Message {
-  role: "user" | "assistant";
-  content: string;
-  timestamp?: Date;
-  suggestedAction?: {
-    type: "navigate" | "none";
-    target?: string;
-    message?: string;
-  };
-}
-
-interface SuggestedAction {
-  type: "navigate" | "none";
-  target?: string;
-  message?: string;
-}
-
-interface ResumeData {
-  skills?: Record<string, string[]>;
-  experience?: Array<{
-    title: string;
-    period: string;
-    category?: string;
-  }>;
-  workExperience?: Array<{
-    title: string;
-    period: string;
-    category?: string;
-  }>;
-}
+import { ChatMessageItem, SuggestedAction } from "@/features/chat/types";
 
 interface ChatInterfaceProps {
-  initialMessage?: string;
-  initialMessages?: Message[];
-  projects?: Project[];
-  resumeData?: ResumeData;
+  initialMessages?: ChatMessageItem[];
   onActionClick?: (action: SuggestedAction) => void;
 }
 
-export default function ChatInterface({ initialMessages, projects, resumeData, onActionClick }: ChatInterfaceProps) {
-  const [messages, setMessages] = useState<Message[]>(initialMessages || []);
-  const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const hasProcessedInitial = useRef(false);
+async function requestAssistantReply(
+  messageText: string,
+  historySnapshot: ChatMessageItem[]
+): Promise<ChatMessageItem> {
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: messageText,
+        conversationHistory: historySnapshot.slice(-5).map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+      }),
+    });
 
-  const fetchAssistantResponse = useCallback(async (messageText: string) => {
-    if (isLoading) return;
+    const data = await response.json().catch(() => null);
 
-    setIsLoading(true);
-
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: messageText,
-          conversationHistory: messages.slice(-5),
-          projects: projects || [],
-          resumeData: resumeData || null
-        }),
-      });
-
-      if (!response.ok) {
-        console.error("Failed to get response");
-        const errorMessage: Message = {
-          role: "assistant",
-          content: "오류가 발생했습니다. 다시 시도해 주세요.",
-          timestamp: new Date(),
-        };
-        setMessages((prev) => [...prev, errorMessage]);
-        return;
-      }
-
-      const data = await response.json();
-
-      const assistantMessage: Message = {
+    if (!response.ok) {
+      console.error("Failed to get response:", response.status);
+      return {
         role: "assistant",
-        content: data.text || "죄송합니다. 응답을 가져오는 데 실패했습니다.",
-        timestamp: new Date(),
-        suggestedAction: data.suggestedAction || undefined,
-      };
-
-      setMessages((prev) => [...prev, assistantMessage]);
-    } catch (error) {
-      console.error("Chat error:", error);
-      const errorMessage: Message = {
-        role: "assistant",
-        content: "오류가 발생했습니다. 다시 시도해 주세요.",
+        content:
+          data?.text || "오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
         timestamp: new Date(),
       };
-      setMessages((prev) => [...prev, errorMessage]);
-    } finally {
-      setIsLoading(false);
     }
-  }, [isLoading, messages, projects, resumeData]);
 
-  // 초기 메시지가 있으면 자동으로 답변 요청
-  useEffect(() => {
-    if (initialMessages && initialMessages.length > 0 && !hasProcessedInitial.current) {
-      hasProcessedInitial.current = true;
-      // 마지막 사용자 메시지를 찾아서 답변 요청 (사용자 메시지는 이미 표시됨)
-      const lastUserMessage = [...initialMessages].reverse().find(msg => msg.role === "user");
-      if (lastUserMessage) {
-        void fetchAssistantResponse(lastUserMessage.content);
-      }
-    }
-  }, [initialMessages, fetchAssistantResponse]);
-
-  const handleSend = async (messageText: string) => {
-    if (!messageText.trim() || isLoading) return;
-
-    const userMessage: Message = {
-      role: "user",
-      content: messageText,
+    return {
+      role: "assistant",
+      content: data?.text || "죄송합니다. 응답을 가져오는 데 실패했습니다.",
+      timestamp: new Date(),
+      suggestedAction: data?.suggestedAction || undefined,
+      sources: Array.isArray(data?.sources) ? data.sources : undefined,
+    };
+  } catch (error) {
+    console.error("Chat error:", error);
+    return {
+      role: "assistant",
+      content: "오류가 발생했습니다. 다시 시도해 주세요.",
       timestamp: new Date(),
     };
+  }
+}
 
-    setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+export default function ChatInterface({
+  initialMessages,
+  onActionClick,
+}: ChatInterfaceProps) {
+  const initialUserMessage = initialMessages
+    ? [...initialMessages].reverse().find((msg) => msg.role === "user")
+    : undefined;
 
-    await fetchAssistantResponse(messageText);
-  };
+  const [messages, setMessages] = useState<ChatMessageItem[]>(initialMessages || []);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(Boolean(initialUserMessage));
+  const hasProcessedInitial = useRef(false);
+
+  // 초기 메시지가 있으면 비동기로 답변 요청 (effect 내 동기 setState 회피)
+  useEffect(() => {
+    if (!initialUserMessage || hasProcessedInitial.current) return;
+    hasProcessedInitial.current = true;
+
+    let cancelled = false;
+    void requestAssistantReply(initialUserMessage.content, []).then(
+      (assistantMessage) => {
+        if (cancelled) return;
+        setMessages((prev) => [...prev, assistantMessage]);
+        setIsLoading(false);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialUserMessage]);
+
+  const handleSend = useCallback(
+    async (messageText: string) => {
+      if (!messageText.trim() || isLoading) return;
+
+      const historyBeforeSend = messages;
+      const userMessage: ChatMessageItem = {
+        role: "user",
+        content: messageText,
+        timestamp: new Date(),
+      };
+
+      setMessages((prev) => [...prev, userMessage]);
+      setInput("");
+      setIsLoading(true);
+
+      const assistantMessage = await requestAssistantReply(
+        messageText,
+        historyBeforeSend
+      );
+      setMessages((prev) => [...prev, assistantMessage]);
+      setIsLoading(false);
+    },
+    [isLoading, messages]
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    handleSend(input);
+    void handleSend(input);
   };
 
   return (
@@ -158,7 +143,7 @@ export default function ChatInterface({ initialMessages, projects, resumeData, o
               <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" />
             </div>
             <div className="bg-gray-100 dark:bg-zinc-800 rounded-2xl px-4 py-3">
-              <p className="text-sm text-gray-400">입력 중...</p>
+              <p className="text-sm text-gray-400">포트폴리오 검색 및 답변 생성 중...</p>
             </div>
           </div>
         )}
@@ -177,7 +162,7 @@ export default function ChatInterface({ initialMessages, projects, resumeData, o
         <button
           type="submit"
           disabled={!input.trim() || isLoading}
-          className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 bg-black dark:bg-white text-white dark:text-black rounded-full flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed hover:scale-105 transition-transform"
+          className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 bg-black dark:bg-white text-white dark:text-black rounded-full flex items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed hover:scale-105 transition-transform cursor-pointer"
         >
           <FaPaperPlane size={18} />
         </button>

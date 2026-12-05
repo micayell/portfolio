@@ -1,0 +1,32 @@
+name: Sync Portfolio RAG Index
+
+on:
+  # 1. GitHub 푸시 후 Vercel 프로덕션 배포가 완료(success)되면 자동 실행
+  deployment_status:
+  # 2. 코드 푸시 없이 노션만 수정해도 매일 새벽 4시(KST) 자동 동기화
+  schedule:
+    - cron: "0 19 * * *"
+  # 3. GitHub Actions 탭에서 수동 버튼으로 즉시 실행 가능
+  workflow_dispatch:
+
+jobs:
+  rag-sync:
+    if: >-
+      github.event_name != 'deployment_status' ||
+      (github.event.deployment_status.state == 'success' &&
+       github.event.deployment_status.environment == 'Production')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Production RAG Sync
+        env:
+          RAG_SYNC_SECRET: ${{ secrets.RAG_SYNC_SECRET }}
+        run: |
+          if [ -z "$RAG_SYNC_SECRET" ]; then
+            echo "Error: RAG_SYNC_SECRET is not set in GitHub Repository Secrets."
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "https://gukkaebi-portfolio.vercel.app/api/rag/sync" \
+            -H "Authorization: Bearer ${RAG_SYNC_SECRET}"
+          echo ""

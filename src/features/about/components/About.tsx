@@ -1,4 +1,6 @@
-﻿import Image from "next/image";
+﻿"use client";
+
+import Image from "next/image";
 import { profile } from "@/features/about/data/about"; // 기존 import
 import { getImagePath } from "@/features/common/lib/utils";
 import { Mail, BookText } from "lucide-react";

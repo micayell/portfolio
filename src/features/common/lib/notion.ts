@@ -1,4 +1,5 @@
 ﻿import {Client} from "@notionhq/client";
+import {unstable_cache} from "next/cache";
 import {Project} from "@/features/projects/types/project";
 import {NOTION_FIELD_MAPPING, findField, logMissingField} from "@/features/common/config/notion-mapping";
 import {
@@ -11,6 +12,41 @@ if (!process.env.NOTION_API_KEY || !process.env.NOTION_DATABASE_ID) {
 }
 
 const notion = new Client({auth: process.env.NOTION_API_KEY});
+const NOTION_REVALIDATE_SECONDS = 3000;
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function withNotionRetry<T>(fn: () => Promise<T>, maxRetries: number = 5): Promise<T> {
+    let attempt = 0;
+    while (true) {
+        try {
+            return await fn();
+        } catch (error: unknown) {
+            const err = error as {
+                code?: string;
+                status?: number;
+                headers?: Headers | Record<string, string>;
+            };
+            const isRateLimited = err?.code === "rate_limited" || err?.status === 429;
+            if (!isRateLimited || attempt >= maxRetries) {
+                throw error;
+            }
+
+            let retryAfterSec = 0;
+            if (err.headers && typeof (err.headers as Headers).get === "function") {
+                const raw = (err.headers as Headers).get("retry-after");
+                if (raw) retryAfterSec = Number(raw) || 0;
+            }
+            const baseDelayMs = retryAfterSec > 0
+                ? Math.min(retryAfterSec * 1000, 15000)
+                : Math.min(1500 * Math.pow(2, attempt), 12000);
+            const jitterMs = Math.floor(Math.random() * 500);
+            attempt++;
+            console.warn(`[Notion API] Rate limited. Retrying in ${baseDelayMs + jitterMs}ms... (attempt ${attempt}/${maxRetries})`);
+            await sleep(baseDelayMs + jitterMs);
+        }
+    }
+}
 
 // ----------------------------------------------------
 // Type-Safe Helpers to extract Notion Properties safely
@@ -131,6 +167,7 @@ const mapPageToProject = (page: PageObjectResponse): Project => {
     return {
         id,
         pageId: page.id,
+        lastEditedTime: page.last_edited_time,
         title,
         description,
         tags,
@@ -152,9 +189,9 @@ const mapPageToProject = (page: PageObjectResponse): Project => {
     };
 };
 
-export async function getProjects(): Promise<Project[]> {
+export async function fetchProjectsFresh(): Promise<Project[]> {
   try {
-    const response = await notion.databases.query({
+    const response = await withNotionRetry(() => notion.databases.query({
       database_id: process.env.NOTION_DATABASE_ID!,
       // API에서는 기본적으로 가장 최근 수정된 항목부터 가져오도록 하여
       // 데이터가 100건을 넘을 때 가장 최신 데이터가 우선 fetch 되도록 함.
@@ -164,7 +201,7 @@ export async function getProjects(): Promise<Project[]> {
           direction: "descending",
         },
       ],
-    });
+    }));
 
     const pages = response.results.filter(
       (res): res is PageObjectResponse => "properties" in res
@@ -195,10 +232,16 @@ export async function getProjects(): Promise<Project[]> {
   }
 }
 
+export const getProjects = unstable_cache(
+    async (): Promise<Project[]> => fetchProjectsFresh(),
+    ["notion-projects"],
+    {revalidate: NOTION_REVALIDATE_SECONDS}
+);
 
-export async function getProject(slug: string): Promise<Project | null> {
+
+async function fetchProjectFresh(slug: string): Promise<Project | null> {
     try {
-        const response = await notion.databases.query({
+        const response = await withNotionRetry(() => notion.databases.query({
             database_id: process.env.NOTION_DATABASE_ID!,
             filter: {
                 property: "ID",
@@ -206,7 +249,7 @@ export async function getProject(slug: string): Promise<Project | null> {
                     equals: slug,
                 },
             },
-        });
+        }));
 
         if (response.results.length === 0) return null;
         const page = response.results[0];
@@ -219,6 +262,12 @@ export async function getProject(slug: string): Promise<Project | null> {
     }
 }
 
+export const getProject = unstable_cache(
+    async (slug: string): Promise<Project | null> => fetchProjectFresh(slug),
+    ["notion-project-by-slug"],
+    {revalidate: NOTION_REVALIDATE_SECONDS}
+);
+
 // ----------------------------------------------------
 // Block Parsing Framework
 // ----------------------------------------------------
@@ -228,33 +277,11 @@ export type CustomBlock = BlockObjectResponse & {
     depth?: number;
 };
 
-export async function getPageContent(blockId: string, projectId: string = "", isFlatten: boolean = true, depth: number = 0): Promise<CustomBlock[]> {
+export async function fetchPageContentFresh(blockId: string, projectId: string = "", isFlatten: boolean = true, depth: number = 0): Promise<CustomBlock[]> {
     try {
-        const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-        let response;
-        let retries = 3;
-        while (retries > 0) {
-            try {
-                response = await notion.blocks.children.list({block_id: blockId});
-                break;
-            } catch (error: unknown) {
-                const err = error as { code?: string; status?: number };
-                if (err.code === 'rate_limited' || err.status === 429) {
-                    retries--;
-                    console.warn(`[Notion API] Rate limited. Retrying... (${retries} retries left)`);
-                    await sleep(1500);
-                } else {
-                    console.error("Notion API error:", error);
-                    return [];
-                }
-            }
-        }
-
-        if (!response) {
-            console.error("Failed to fetch blocks after retries due to rate limit.");
-            return [];
-        }
+        const response = await withNotionRetry(() =>
+            notion.blocks.children.list({block_id: blockId})
+        );
 
         const blocks = response.results.filter(
             (b): b is BlockObjectResponse => "type" in b
@@ -267,7 +294,7 @@ export async function getPageContent(blockId: string, projectId: string = "", is
             block.depth = depth;
 
             if ((block.type as string) === 'column_list') {
-                const columns = await getPageContent(block.id, projectId, isFlatten);
+                const columns = await fetchPageContentFresh(block.id, projectId, isFlatten);
                 const shouldFlatten = isFlatten && (block.type as string) !== 'table';
                 if (shouldFlatten) {
                     processedBlocks.push(...columns);
@@ -280,7 +307,7 @@ export async function getPageContent(blockId: string, projectId: string = "", is
             }
 
             if ((block.type as string) === 'column') {
-                const children = await getPageContent(block.id, projectId, isFlatten);
+                const children = await fetchPageContentFresh(block.id, projectId, isFlatten);
                 const shouldFlatten = isFlatten && (block.type as string) !== 'table';
                 if (shouldFlatten) {
                     processedBlocks.push(...children);
@@ -294,7 +321,7 @@ export async function getPageContent(blockId: string, projectId: string = "", is
 
             if (block.has_children && (block.type as string) !== 'column_list' && (block.type as string) !== 'column') {
                 await new Promise(resolve => setTimeout(resolve, 350));
-                const children = await getPageContent(block.id, projectId, isFlatten, (depth || 0) + 1);
+                const children = await fetchPageContentFresh(block.id, projectId, isFlatten, (depth || 0) + 1);
                 const shouldFlatten = isFlatten && (block.type as string) !== 'table';
                 if (shouldFlatten) {
                     processedBlocks.push(block);
@@ -314,6 +341,25 @@ export async function getPageContent(blockId: string, projectId: string = "", is
         console.error("Error fetching page content:", error);
         return [];
     }
+}
+
+const getCachedPageContent = unstable_cache(
+    async (blockId: string, projectId: string, isFlatten: boolean): Promise<CustomBlock[]> =>
+        fetchPageContentFresh(blockId, projectId, isFlatten, 0),
+    ["notion-page-content"],
+    {revalidate: NOTION_REVALIDATE_SECONDS}
+);
+
+export async function getPageContent(
+    blockId: string,
+    projectId: string = "",
+    isFlatten: boolean = true,
+    depth: number = 0
+): Promise<CustomBlock[]> {
+    if (depth > 0) {
+        return fetchPageContentFresh(blockId, projectId, isFlatten, depth);
+    }
+    return getCachedPageContent(blockId, projectId, isFlatten);
 }
 
 // ----------------------------------------------------
@@ -343,7 +389,7 @@ const getBlockPlainText = (block: CustomBlock): string => {
     return content.rich_text.map(t => t.plain_text).join("");
 };
 
-export async function getResumeData(): Promise<ParsedResume> {
+export async function fetchResumeDataFresh(): Promise<ParsedResume> {
     const pageId = process.env.NOTION_PORTFOLIO_PAGE_ID;
 
     if (!pageId) {
@@ -355,7 +401,7 @@ export async function getResumeData(): Promise<ParsedResume> {
     }
 
     try {
-        const blocks = await getPageContent(pageId);
+        const blocks = await fetchPageContentFresh(pageId);
 
         const data: ParsedResume = {
             educations: [], awards: [], certificates: [],
@@ -591,7 +637,9 @@ export async function getResumeData(): Promise<ParsedResume> {
                     const dbId = block.id;
                     if (dbId) {
                         try {
-                            const dbResponse = await notion.databases.query({database_id: dbId});
+                            const dbResponse = await withNotionRetry(() =>
+                                notion.databases.query({database_id: dbId})
+                            );
 
                             const dbPages = dbResponse.results.filter(
                                 (res): res is PageObjectResponse => "properties" in res
@@ -630,3 +678,9 @@ export async function getResumeData(): Promise<ParsedResume> {
         };
     }
 }
+
+export const getResumeData = unstable_cache(
+    async (): Promise<ParsedResume> => fetchResumeDataFresh(),
+    ["notion-resume-data"],
+    {revalidate: NOTION_REVALIDATE_SECONDS}
+);
