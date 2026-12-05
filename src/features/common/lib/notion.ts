@@ -183,9 +183,6 @@ const mapPageToProject = (page: PageObjectResponse): Project => {
             period,
             members,
         },
-        skills: tags.map((t: string) => ({name: t, reason: "Used in project"})),
-        features: [],
-        troubleShooting: [],
     };
 };
 
@@ -277,7 +274,7 @@ export type CustomBlock = BlockObjectResponse & {
     depth?: number;
 };
 
-export async function fetchPageContentFresh(blockId: string, projectId: string = "", isFlatten: boolean = true, depth: number = 0): Promise<CustomBlock[]> {
+export async function fetchPageContentFresh(blockId: string, isFlatten: boolean = true, depth: number = 0): Promise<CustomBlock[]> {
     try {
         const response = await withNotionRetry(() =>
             notion.blocks.children.list({block_id: blockId})
@@ -294,9 +291,8 @@ export async function fetchPageContentFresh(blockId: string, projectId: string =
             block.depth = depth;
 
             if ((block.type as string) === 'column_list') {
-                const columns = await fetchPageContentFresh(block.id, projectId, isFlatten);
-                const shouldFlatten = isFlatten && (block.type as string) !== 'table';
-                if (shouldFlatten) {
+                const columns = await fetchPageContentFresh(block.id, isFlatten);
+                if (isFlatten) {
                     processedBlocks.push(...columns);
                     continue;
                 } else {
@@ -307,9 +303,8 @@ export async function fetchPageContentFresh(blockId: string, projectId: string =
             }
 
             if ((block.type as string) === 'column') {
-                const children = await fetchPageContentFresh(block.id, projectId, isFlatten);
-                const shouldFlatten = isFlatten && (block.type as string) !== 'table';
-                if (shouldFlatten) {
+                const children = await fetchPageContentFresh(block.id, isFlatten);
+                if (isFlatten) {
                     processedBlocks.push(...children);
                     continue;
                 } else {
@@ -321,7 +316,7 @@ export async function fetchPageContentFresh(blockId: string, projectId: string =
 
             if (block.has_children && (block.type as string) !== 'column_list' && (block.type as string) !== 'column') {
                 await new Promise(resolve => setTimeout(resolve, 350));
-                const children = await fetchPageContentFresh(block.id, projectId, isFlatten, (depth || 0) + 1);
+                const children = await fetchPageContentFresh(block.id, isFlatten, (depth || 0) + 1);
                 const shouldFlatten = isFlatten && (block.type as string) !== 'table';
                 if (shouldFlatten) {
                     processedBlocks.push(block);
@@ -344,22 +339,21 @@ export async function fetchPageContentFresh(blockId: string, projectId: string =
 }
 
 const getCachedPageContent = unstable_cache(
-    async (blockId: string, projectId: string, isFlatten: boolean): Promise<CustomBlock[]> =>
-        fetchPageContentFresh(blockId, projectId, isFlatten, 0),
+    async (blockId: string, isFlatten: boolean): Promise<CustomBlock[]> =>
+        fetchPageContentFresh(blockId, isFlatten, 0),
     ["notion-page-content"],
     {revalidate: NOTION_REVALIDATE_SECONDS}
 );
 
 export async function getPageContent(
     blockId: string,
-    projectId: string = "",
     isFlatten: boolean = true,
     depth: number = 0
 ): Promise<CustomBlock[]> {
     if (depth > 0) {
-        return fetchPageContentFresh(blockId, projectId, isFlatten, depth);
+        return fetchPageContentFresh(blockId, isFlatten, depth);
     }
-    return getCachedPageContent(blockId, projectId, isFlatten);
+    return getCachedPageContent(blockId, isFlatten);
 }
 
 // ----------------------------------------------------

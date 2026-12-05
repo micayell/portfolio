@@ -5,23 +5,11 @@ import {
   searchPortfolioChunks,
 } from "@/features/rag/vector-store";
 import { RagSearchResult } from "@/features/rag/types";
+import { ChatSource, SuggestedAction } from "@/features/chat/types";
 
 interface ConversationMessage {
   role: "user" | "assistant";
   content: string;
-}
-
-interface SuggestedAction {
-  type: "navigate" | "none";
-  target?: string;
-  message?: string;
-}
-
-export interface ChatSource {
-  title: string;
-  section?: string;
-  routeTarget: string;
-  sourceType: string;
 }
 
 interface ParsedAssistantResponse {

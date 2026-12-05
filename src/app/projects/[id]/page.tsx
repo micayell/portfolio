@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import { getProject, getPageContent, getProjects, CustomBlock } from "@/features/common/lib/notion";
 import { notFound } from "next/navigation";
 import Link from "next/link";
@@ -11,22 +10,6 @@ export async function generateStaticParams() {
   return projects.map((project) => ({
     id: project.id, // URL의 [id] 부분에 들어갈 값들
   }));
-}
-
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}): Promise<Metadata> {
-  const { id } = await params;
-  const project = await getProject(id);
-  if (!project) {
-    return { title: "Project Not Found | CJ's Portfolio" };
-  }
-  return {
-    title: `${project.title} | CJ's Portfolio`,
-    description: project.description,
-  };
 }
 
 // 텍스트 스타일 렌더러

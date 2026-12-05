@@ -281,9 +281,6 @@ function Frame({ project, position, onSelect, isMobile }: { project: Project, po
   const posDividerY = isMobile ? -0.37 : -0.32;
   const posDescY = isMobile ? -0.45 : -0.39;
 
-  const fontRegular = "/fonts/NotoSansKR-400.woff";
-  const fontBold = "/fonts/NotoSansKR-700.woff";
-
   return (
     <group position={[position[0], position[1] + groupYOffset, position[2]]}>
       

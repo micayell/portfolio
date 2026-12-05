@@ -79,7 +79,7 @@ export async function syncPortfolioToVectorStore(): Promise<RagSyncSummary> {
     projects.map(async (project, idx) => {
       if (!project.pageId) return project;
       await new Promise((resolve) => setTimeout(resolve, idx * STAGGER_DELAY_MS));
-      const blocks = await fetchPageContentFresh(project.pageId, project.id, true);
+      const blocks = await fetchPageContentFresh(project.pageId, true);
       return { ...project, blocks };
     })
   );
