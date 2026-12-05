@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { ParsedResume, DescriptionItem } from "@/features/common/lib/notion";
 import { motion, AnimatePresence } from "framer-motion";
 import { useDrag } from "@use-gesture/react";
@@ -24,7 +24,6 @@ interface TimelineItem {
 
 export default function Resume({ data, initialFilter = "all" }: ResumeProps) {
   const [filter, setFilter] = useState<Category>(initialFilter);
-  useEffect(() => { setFilter(initialFilter); }, [initialFilter]);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
 
