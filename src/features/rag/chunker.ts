@@ -332,7 +332,7 @@ function buildProjectChunks(projects: Project[]): RagDocumentChunk[] {
 
   chunks.push({
     id: "projects-catalog",
-    content: `[Kim Chang Ju의 전체 프로젝트 목록 (총 ${projects.length}개)]\n${catalogLines.join("\n")}`,
+    content: `[전체 프로젝트 목록 (총 ${projects.length}개)]\n${catalogLines.join("\n")}`,
     metadata: {
       sourceType: "projects_overview",
       title: "전체 프로젝트 목록",

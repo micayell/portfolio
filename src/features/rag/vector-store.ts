@@ -161,6 +161,9 @@ export async function searchPortfolioChunks(
 
   const filtered = normalized.filter((item) => item.score >= minScore);
 
-  // 임계값을 넘는 결과가 없을 때도 최소 상위 2개를 넘겨 맥락 있는 안내가 가능하도록 폴백
-  return filtered.length > 0 ? filtered : normalized.slice(0, 2);
+  // 임계값에 근접한 결과(0.4 이상)만 폴백으로 허용하고, 명백한 무관 질문은 빈 배열 반환
+  if (filtered.length > 0) {
+    return filtered;
+  }
+  return topScore >= 0.4 ? normalized.slice(0, 2) : [];
 }
